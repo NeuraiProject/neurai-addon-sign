@@ -16,15 +16,17 @@ const varint = (n) => (n < 0xfd ? n.toString(16).padStart(2, '0') : 'fd' + n.toS
 const push = (hex) => varint(hex.length / 2) + hex;
 
 /**
- * Independent serializer for the test vectors. Version 3 serializes its
- * NIP-014 reference inputs (`vrefin`, outpoints) after the outputs, even none.
+ * Independent serializer for the test vectors. NIP-014 reference inputs
+ * (`vrefin`, outpoints) follow the outputs when there are some, announced by
+ * flag 0x02 of the extended format; without them version 3 has the plain layout.
  */
 function tx({ version = '02000000', inputs, outputs, witnesses = null, locktime = '00000000', vrefin = [] }) {
   const segwit = !!witnesses && witnesses.some((w) => w.length > 0);
-  let out = version + (segwit ? '0001' : '') + varint(inputs.length);
+  const flags = (segwit ? 1 : 0) | (vrefin.length ? 2 : 0);
+  let out = version + (flags ? '000' + flags : '') + varint(inputs.length);
   for (const i of inputs) out += i.prevout + push(i.script || '') + (i.sequence || 'ffffffff');
   out += varint(outputs.length) + outputs.join('');
-  if (version === '03000000') out += varint(vrefin.length) + vrefin.join('');
+  if (vrefin.length) out += varint(vrefin.length) + vrefin.join('');
   if (segwit) for (const w of witnesses) out += varint(w.length) + w.map(push).join('');
   return out + locktime;
 }
@@ -88,9 +90,10 @@ test('version 3: reference inputs are read and the foreign unlocking data comes 
     keepForeignUnlockingData(original, fromPsbt, [1]),
     tx({ version: '03000000', vrefin: [REF], witnesses: [covenantWitness, []], inputs: [{ prevout: P0 }, { prevout: P1, script: BUYER_SIG }], outputs: [OUT_A] })
   );
-  // An empty reference-input list is still serialized in version 3.
+  // Without reference inputs version 3 has the plain layout, as in 1.0.7.
   const empty = tx({ version: '03000000', inputs: [{ prevout: P0 }], outputs: [OUT_A] });
   assert.equal(reserialize(empty), empty);
+  assert.equal(empty.slice(8), tx({ inputs: [{ prevout: P0 }], outputs: [OUT_A] }).slice(8));
 });
 
 test('a different version, locktime or reference input is refused', () => {

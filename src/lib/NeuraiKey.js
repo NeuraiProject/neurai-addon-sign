@@ -26629,8 +26629,8 @@ zurdo`.split('\n'));
         ...neurai,
         network: "testnet",
         id: "1EB2ACBA-E8E0-4970-BB20-37DA4B70F6A6",
-        // Reset testnet genesis: fixed SHA256d hash, time 1790380800 and nonce 3409810.
-        hashGenesisBlock: "0000008b384aeffecdab182575dc4e86c9f07f90318c65088532660ed9a8a021",
+        // Reset testnet genesis (2026-11-05): fixed SHA256d hash, time 1793836800 and nonce 2915850.
+        hashGenesisBlock: "000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d",
         port: 19100,
         portRpc: 19101,
         magic: 1313166674, // "RUEN"

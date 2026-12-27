@@ -117,9 +117,9 @@ Each account stores a network label, which `getInfo().network` returns. The labe
 
 Message signatures follow the node's `signmessage` for each type. ECDSA witness and post-quantum v2 signatures are bound to the address, so a signature made for one address type does not verify for another.
 
-### Testnet reset (2026-09-26)
+### Testnet reset (2026-11-05)
 
-The testnet was restarted from a new genesis block, `0000008b384aeffecdab182575dc4e86c9f07f90318c65088532660ed9a8a021`. Funds, transactions and assets of the previous testnet do not exist on the new one.
+The testnet was restarted from a new genesis block, `000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d` (the previous reset, of 2026-09-26, had `0000008b384aeffecdab182575dc4e86c9f07f90318c65088532660ed9a8a021`). Funds, transactions and assets of the previous testnets do not exist on the new one. Its Neurai Connect chain id is `bip122:000000c710413a4265a996d30c86043a`. Version 3 transactions announce reference inputs with serialization flag `0x02`; without them they have the plain layout.
 
 *   **RPC check.** Before using an RPC endpoint, the extension checks its genesis block with `getblockhash(0)`. A node of another chain, including the testnet before the reset, is refused with an error that names the RPC URL to fix in Settings.
 *   **Asset marker.** Asset outputs use the marker that the node reports in `getblockchaininfo.asset_marker`: `rvn` up to block 9 and `xna` from block 10. A testnet RPC that does not report it is refused.
@@ -141,6 +141,13 @@ Ships `@neuraiproject/neurai-create-transaction` 0.9.3, `@neuraiproject/neurai-s
 *   **Cancel an order from NeuraiWallet.** A Neurai Connect account (Legacy or ECDSA witness) can cancel its partial-fill sell orders: the PSBT carries the order's covenant as `witnessScript`, NeuraiWallet signs the covenant's cancel branch with the account key, and the signing window shows what the order holds and where each output goes, read from the PSBT. NeuraiWallet 1.1.8 or later is needed. Orders cancelled with a post-quantum key are refused with a clear message.
 *   **Version 3 everywhere.** Raw transactions are read with the codec of `neurai-create-transaction` (`src/shared/codec.ts`), so a version-3 transaction (NIP-014 reference inputs) is read, merged and compared like any other. The check that the signed transaction is the one that was sent now covers its version, locktime and reference inputs too.
 *   **Hardware wallets.** Same flows. A transaction the device firmware cannot sign (version 3, a version-3 previous transaction, a covenant input) is refused with a message before anything is sent to the device. A signature whose sighash type differs from the one requested is an error; it is no longer adjusted.
+
+### Testnet reset of 2026-11-05 and reference inputs by flag (0.16.1)
+
+Ships `@neuraiproject/neurai-create-transaction` 0.10.0, `@neuraiproject/neurai-scripts` 0.12.0, `@neuraiproject/neurai-sign-transaction` 3.5.0, `@neuraiproject/neurai-sign-esp32` 0.8.2, `@neuraiproject/neurai-key` 5.0.4, `@neuraiproject/neurai-reader` 0.2.2 and `@neuraiproject/neurai-assets` 1.8.4.
+
+*   **New testnet.** The RPC check expects genesis `000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d` and Neurai Connect uses chain `bip122:000000c710413a4265a996d30c86043a`. A node, a dApp or a wallet still on the 2026-09-26 testnet is refused.
+*   **Version 3.** Reference inputs are announced by flag `0x02` of the extended serialization; a version-3 transaction without them is encoded, identified and signed as in 1.0.7. Version-3 transactions of the previous testnet no longer read.
 
 ## Neurai Connect accounts
 

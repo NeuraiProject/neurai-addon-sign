@@ -45,11 +45,11 @@ export function connectProposalNamespaces(chainId: string) {
 /**
  * CAIP-2 chain identifiers (`bip122:` + first 32 hex characters of the genesis
  * hash). Constants, never derived at runtime (spec/session.md section 4). The
- * testnet value is the 2026-09-26 reset; a test checks both against the SDK.
+ * testnet value is the 2026-11-05 reset; a test checks both against the SDK.
  */
 export const CONNECT_CHAINS = Object.freeze({
   mainnet: 'bip122:00000044d33c0c0ba019be5c02497304',
-  testnet: 'bip122:0000008b384aeffecdab182575dc4e86'
+  testnet: 'bip122:000000c710413a4265a996d30c86043a'
 });
 
 export type ConnectChainKind = keyof typeof CONNECT_CHAINS;

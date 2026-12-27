@@ -52,6 +52,7 @@ test('chain identifiers and storage key match the SDK the bundle is built from',
   assert.equal(connectChainFor('testnet'), T);
   assert.equal(chainKindOf(M), 'mainnet');
   assert.equal(chainKindOf('bip122:0000009697907b2aa409d4b1f10da0fa'), null, 'the testnet before the reset');
+  assert.equal(chainKindOf('bip122:0000008b384aeffecdab182575dc4e86'), null, 'the testnet of the 2026-09-26 reset');
 });
 
 test('the extension needs messages and asks for transactions as optional', () => {
@@ -104,10 +105,11 @@ test('version, locktime and reference inputs are part of the transaction', () =>
   const body = '01' + '11'.repeat(32) + '00000000' + '00' + 'ffffffff' + '01' + 'a086010000000000' + '19' + '76a914' + '33'.repeat(20) + '88ac';
   const signedBody = body.replace('00000000' + '00' + 'ffffffff', '00000000' + '02' + 'abcd' + 'ffffffff');
   const ref = (id) => '01' + id.repeat(32) + '00000000';
-  const v3 = (inputs, vrefin, locktime = '00000000') => '03000000' + inputs + vrefin + locktime;
+  // Reference inputs are announced by flag 0x02 (NIP-014); without them version 3 has the plain layout.
+  const v3 = (inputs, vrefin, locktime = '00000000') => '03000000' + (vrefin ? '0002' + inputs + vrefin : inputs) + locktime;
   assert.equal(sameTransaction(v3(body, ref('55')), v3(signedBody, ref('55'))), true);
   assert.equal(sameTransaction(v3(body, ref('55')), v3(signedBody, ref('66'))), false);
-  assert.equal(sameTransaction(v3(body, ref('55')), v3(signedBody, '00')), false);
+  assert.equal(sameTransaction(v3(body, ref('55')), v3(signedBody, '')), false);
   assert.equal(sameTransaction(v3(body, ref('55')), v3(signedBody, ref('55'), '01000000')), false);
   assert.equal(sameTransaction('02000000' + body + '00000000', '01000000' + signedBody + '00000000'), false);
 });

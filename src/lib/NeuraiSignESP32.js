@@ -9241,12 +9241,19 @@ var NeuraiSignESP32Bundle = (function () {
             for (let i = 0; i < voutCount; i += 1)
                 outputs.push(readOutput(reader));
         }
-        // NIP-014: vrefin sits between vout and witness, v3 only (even when empty).
+        // NIP-014: reference inputs sit between vout and witness, announced by flag
+        // 0x02. Without the flag a version 3 transaction reads as 1.0.7 reads it.
         const vrefin = [];
-        if (version === 3) {
+        const hasRefInputs = (flags & 2) !== 0;
+        if (hasRefInputs) {
+            flags ^= 2;
             const refCount = reader.readCount(36, 'refinput');
             for (let i = 0; i < refCount; i += 1)
                 vrefin.push(readOutpoint(reader));
+            if (vrefin.length === 0) {
+                // One encoding per transaction: the flag means some.
+                throw new Error('Superfluous reference inputs record (flag 0x02 with no reference inputs)');
+            }
         }
         if (flags & 1) {
             flags ^= 1;
@@ -9258,6 +9265,11 @@ var NeuraiSignESP32Bundle = (function () {
                     stack.push(bytesToHex(reader.readBytes(elementLength)));
                 }
                 input.witness = stack;
+            }
+            if (hasRefInputs && !inputs.some(inputHasWitness)) {
+                // With reference inputs the witness flag means some witness; 1.0.7 reads
+                // an empty witness record without them, and so does the node.
+                throw new Error('Superfluous witness record (flag 0x01 with no witness data)');
             }
         }
         if (flags) {
@@ -9296,10 +9308,13 @@ var NeuraiSignESP32Bundle = (function () {
             throw new Error(`vrefin requires transaction version 3 (got version ${tx.version})`);
         }
         const withWitness = (options.includeWitness ?? true) && tx.inputs.some(inputHasWitness);
+        // NIP-014: reference inputs keep the extended format without witnesses too,
+        // because the txid commits to them.
+        const flags = (withWitness ? 1 : 0) | (vrefin.length > 0 ? 2 : 0);
         const parts = [u32LE(tx.version >>> 0)];
-        if (withWitness) {
+        if (flags) {
             // Extended format: dummy empty vin + flags byte.
-            parts.push(Uint8Array.of(0x00, 0x01));
+            parts.push(Uint8Array.of(0x00, flags));
         }
         parts.push(compactSize(tx.inputs.length));
         for (const input of tx.inputs)
@@ -9307,7 +9322,7 @@ var NeuraiSignESP32Bundle = (function () {
         parts.push(compactSize(tx.outputs.length));
         for (const output of tx.outputs)
             parts.push(serializeCodecOutput(output));
-        if (tx.version === 3) {
+        if (flags & 2) {
             parts.push(compactSize(vrefin.length));
             for (const ref of vrefin)
                 parts.push(serializeOutpoint(ref));

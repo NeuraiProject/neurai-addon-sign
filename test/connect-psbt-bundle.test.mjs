@@ -18,9 +18,12 @@ for (const name of ['NeuraiCreateTransaction', 'NeuraiSignESP32']) {
 }
 const { NeuraiCreateTransaction, NeuraiSignESP32 } = globalThis;
 
-// Testnet block 3002, XNAP#POOL state thread: a version-3 transaction whose
-// output 1 pays XNA change to tNq5bpLot8TngXfd5iP28csboQwuw1Z3vh.
-const V3_TXID = '33c257664ed140e519accf642ca4f1937eade63be9a86eb0be93ca87db9786ac';
+// Block 3002 of the previous testnet, XNAP#POOL state thread (txid 33c25766…):
+// a version-3 transaction whose output 1 pays XNA change to
+// tNq5bpLot8TngXfd5iP28csboQwuw1Z3vh. That testnet serialized an empty
+// reference-input list in version 3; since reference inputs moved to flag 0x02
+// the same transaction has the plain layout below, and another txid.
+const V3_TXID = '475b53beffb95c4a520cb221f31b0fa366721456fbe7dde7ba6a5c18d544b227';
 const V3_TX =
   '03000000029aba27aa998d37aa5bab819749bdb2e3185bfee56403c262e48ed86c1e647668030000' +
   '006a4730440220730f319abcda10937f4e18f59f7ada126f8141a3c8d27b3fe9219096cd841bff02' +
@@ -33,7 +36,7 @@ const V3_TX =
   'aec1247cf24c9d8242222435454b1c7ca27a8aa64b65d15ec038786e617409584e415023504f4f4c' +
   '00e1f5050000000054200db2113b3f2a947e4abff06ed52f52979e8b454efb5f030c9d2ca388edf6' +
   '4bf9757cb99705000000001976a914ae7684230a461dfb6db8a67ec0bd44ab2cc1718288ac000000' +
-  '0000';
+  '00';
 
 test('the PSBT of a transaction spending a version-3 output carries its previous transaction', () => {
   const raw = NeuraiCreateTransaction.createUnsignedTransaction({
@@ -58,7 +61,7 @@ test('a previous transaction that is not the one the input spends is refused', (
     network: 'xna-test',
     rawUnsignedTransaction: raw,
     inputs: [{ txid: otherTxid, vout: 1, sequence: 0xffffffff, rawTxHex: V3_TX }],
-  }), /the previous transaction is 33c25766\w+, but the input spends 1{64}:1/);
+  }), /the previous transaction is 475b53be\w+, but the input spends 1{64}:1/);
 });
 
 // Hardware wallet (popup.ts / expanded.ts): the same builder, with the device's

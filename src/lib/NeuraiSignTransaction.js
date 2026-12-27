@@ -13740,8 +13740,6 @@
         ];
     }
 
-    /** Exact monetary primitives. This module has no runtime dependencies. */
-
     // base-x encoding / decoding
     // Copyright (c) 2018 base-x contributors
     // Copyright (c) 2014-2018 The Bitcoin Core developers (base58.cpp)
@@ -14744,6 +14742,9 @@
             scriptHex: bytesToHex$1(bytes)
         };
     }
+    new TextEncoder();
+    new TextDecoder();
+    new TextEncoder().encode('NeuraiAssetAuthProposal');
 
     /** Exact monetary primitives. This module has no runtime dependencies. */
     /** Normalize a raw integer without preserving an already rounded number. */
@@ -16406,12 +16407,19 @@
             for (let i = 0; i < voutCount; i += 1)
                 outputs.push(readOutput(reader));
         }
-        // NIP-014: vrefin sits between vout and witness, v3 only (even when empty).
+        // NIP-014: reference inputs sit between vout and witness, announced by flag
+        // 0x02. Without the flag a version 3 transaction reads as 1.0.7 reads it.
         const vrefin = [];
-        if (version === 3) {
+        const hasRefInputs = (flags & 2) !== 0;
+        if (hasRefInputs) {
+            flags ^= 2;
             const refCount = reader.readCount(36, 'refinput');
             for (let i = 0; i < refCount; i += 1)
                 vrefin.push(readOutpoint(reader));
+            if (vrefin.length === 0) {
+                // One encoding per transaction: the flag means some.
+                throw new Error('Superfluous reference inputs record (flag 0x02 with no reference inputs)');
+            }
         }
         if (flags & 1) {
             flags ^= 1;
@@ -16423,6 +16431,11 @@
                     stack.push(bytesToHex(reader.readBytes(elementLength)));
                 }
                 input.witness = stack;
+            }
+            if (hasRefInputs && !inputs.some(inputHasWitness)) {
+                // With reference inputs the witness flag means some witness; 1.0.7 reads
+                // an empty witness record without them, and so does the node.
+                throw new Error('Superfluous witness record (flag 0x01 with no witness data)');
             }
         }
         if (flags) {
@@ -16461,10 +16474,13 @@
             throw new Error(`vrefin requires transaction version 3 (got version ${tx.version})`);
         }
         const withWitness = (options.includeWitness ?? true) && tx.inputs.some(inputHasWitness);
+        // NIP-014: reference inputs keep the extended format without witnesses too,
+        // because the txid commits to them.
+        const flags = (withWitness ? 1 : 0) | (vrefin.length > 0 ? 2 : 0);
         const parts = [u32LE(tx.version >>> 0)];
-        if (withWitness) {
+        if (flags) {
             // Extended format: dummy empty vin + flags byte.
-            parts.push(Uint8Array.of(0x00, 0x01));
+            parts.push(Uint8Array.of(0x00, flags));
         }
         parts.push(compactSize(tx.inputs.length));
         for (const input of tx.inputs)
@@ -16472,7 +16488,7 @@
         parts.push(compactSize(tx.outputs.length));
         for (const output of tx.outputs)
             parts.push(serializeCodecOutput(output));
-        if (tx.version === 3) {
+        if (flags & 2) {
             parts.push(compactSize(vrefin.length));
             for (const ref of vrefin)
                 parts.push(serializeOutpoint$1(ref));
@@ -17240,7 +17256,7 @@
             projectUrl: "https://github.com/NeuraiProject",
             id: "1EB2ACBA-E8E0-4970-BB20-37DA4B70F6A6",
             network: "testnet",
-            hashGenesisBlock: "0000008b384aeffecdab182575dc4e86c9f07f90318c65088532660ed9a8a021",
+            hashGenesisBlock: "000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d",
             port: 19100,
             portRpc: 19101,
             protocol: {
@@ -17364,92 +17380,23 @@
             ? version
             : null;
     }
-    /** Generic AuthScript v1 prefix (`OP_1 0x20 <32B>`). */
-    function isAuthScriptV1Script(script) {
-        return getAuthScriptWitnessVersion(script) === AUTHSCRIPT_WITNESS_V1;
-    }
-    // NIP-025: asset payload marker + type. NIP-040 renames the marker from the
-    // Ravencoin-inherited "rvn" to "xna" (active on testnet/regtest; mainnet
-    // still emits "rvn"), so detection must accept both — a UTXO with either
-    // marker is an asset AuthScript the anti-RBF rule protects.
-    const ASSET_PAYLOAD_MARKERS = [
-        bufferExports.Buffer.from("rvn", "ascii"),
-        bufferExports.Buffer.from("xna", "ascii"),
-    ];
-    function hasAssetMarker(payload) {
-        return ASSET_PAYLOAD_MARKERS.some((marker) => sameBytes(payload.subarray(0, 3), marker));
-    }
-    // 't' transfer, 'q' new, 'o' owner, 'r' reissue (assets.h:19-23).
-    const XNA_ASSET_TYPE_MARKERS = new Set([0x74, 0x71, 0x6f, 0x72]);
+    // No-RBF sequence rule, consensus in the node from
+    // Consensus::Params::nNoRbfHeight: block 10 of the reset testnet, 0 on
+    // regtest, not scheduled on mainnet. Regtest shares the testnet networks here.
+    // Add the mainnet labels when the unified mainnet fork schedules the rule.
+    const NETWORKS_WITH_NO_RBF_SEQUENCE_RULE = new Set(["xna-test", "xna-legacy-test", "xna-pq-test", "xna-authscript-test"]);
+    const SEQUENCE_LOCKTIME_DISABLE_FLAG = 0x80000000;
     /**
-     * Mirror of the node's `IsAssetAuthScript()` predicate (strict AuthScript
-     * asset parser, script.cpp:333-339): generic AuthScript-v1 prefix (34 B,
-     * `OP_1` only — the node's NIP-025 predicate does not cover the strict
-     * `OP_2` / `OP_3` families), then
-     * `OP_XNA_ASSET` exactly at offset 34, then ONE pushdata element decoded
-     * with Script push semantics (direct push / OP_PUSHDATA1/2/4, lengths
-     * validated) whose payload starts with "rvn" or "xna" (NIP-040) + a valid
-     * type marker, then a final OP_DROP as the script's last byte.
-     *
-     * Deliberately NOT a generic byte search: a 0xc0 inside push data must not
-     * count as a wrapper.
+     * Mirror of the node's `CTxIn::IsNoRbfSequenceAllowed`: 0xffffffff and
+     * 0xfffffffe are always allowed; a lower value only as a BIP 68 relative lock
+     * (disable flag clear in a transaction of version 2 or higher, compared as
+     * unsigned like the node). Anything else only signals BIP 125 replaceability.
      */
-    function isAssetAuthScript(scriptPubKey) {
-        if (!isAuthScriptV1Script(scriptPubKey))
-            return false;
-        let offset = AUTHSCRIPT_PREFIX_LENGTH;
-        if (scriptPubKey.length <= offset || scriptPubKey[offset] !== OP_XNA_ASSET) {
-            return false;
-        }
-        offset += 1;
-        if (offset >= scriptPubKey.length)
-            return false;
-        const op = scriptPubKey[offset];
-        offset += 1;
-        let payloadLength;
-        if (op > 0 && op < OPS$1.OP_PUSHDATA1) {
-            payloadLength = op;
-        }
-        else if (op === OPS$1.OP_PUSHDATA1) {
-            if (offset + 1 > scriptPubKey.length)
-                return false;
-            payloadLength = scriptPubKey[offset];
-            offset += 1;
-        }
-        else if (op === OPS$1.OP_PUSHDATA2) {
-            if (offset + 2 > scriptPubKey.length)
-                return false;
-            payloadLength = scriptPubKey.readUInt16LE(offset);
-            offset += 2;
-        }
-        else if (op === OPS$1.OP_PUSHDATA4) {
-            if (offset + 4 > scriptPubKey.length)
-                return false;
-            payloadLength = scriptPubKey.readUInt32LE(offset);
-            offset += 4;
-        }
-        else {
-            return false;
-        }
-        if (offset + payloadLength > scriptPubKey.length)
-            return false;
-        const payload = scriptPubKey.subarray(offset, offset + payloadLength);
-        offset += payloadLength;
-        if (payload.length < 4)
-            return false;
-        if (!hasAssetMarker(payload))
-            return false;
-        if (!XNA_ASSET_TYPE_MARKERS.has(payload[3]))
-            return false;
-        return (offset === scriptPubKey.length - 1 &&
-            scriptPubKey[offset] === OPS$1.OP_DROP);
+    function isNoRbfSequenceAllowed(version, sequence) {
+        if (sequence >>> 0 >= 0xfffffffe)
+            return true;
+        return version >>> 0 >= 2 && (sequence & SEQUENCE_LOCKTIME_DISABLE_FLAG) === 0;
     }
-    // NIP-025 (`nASSETRBFBlockEnabled`) is a hard-coded per-network opt-in in
-    // the node: true on testnet/regtest, false on mainnet
-    // (chainparams.cpp:135,351,568). Regtest shares the testnet networks here.
-    // Revisit this set when a mainnet fork activates the rule.
-    const NETWORKS_WITH_ASSET_AUTHSCRIPT_RBF_BLOCK = new Set(["xna-test", "xna-legacy-test", "xna-pq-test", "xna-authscript-test"]);
-    const MIN_NON_RBF_SEQUENCE = 0xfffffffe;
     function getAuthScriptProgram(scriptPubKey) {
         if (getAuthScriptWitnessVersion(scriptPubKey) === null) {
             throw new Error("AuthScript scriptPubKey must start with OP_1/OP_2/OP_3 <32-byte commitment>");
@@ -17650,7 +17597,9 @@
         const witnessScript = privateKeyEntry.witnessScript
             ? bufferFromHex(privateKeyEntry.witnessScript, `AuthScript witnessScript for address ${address}`)
             : DEFAULT_PQ_WITNESS_SCRIPT;
-        const functionalArgs = (privateKeyEntry.functionalArgs ?? []).map((arg, idx) => bufferFromHex(arg, `AuthScript functionalArgs[${idx}] for address ${address}`));
+        // "" is a valid stack element: the minimal encoding of 0 and of false
+        // (NIP-054 custody arguments, the false branch of an OP_IF).
+        const functionalArgs = (privateKeyEntry.functionalArgs ?? []).map((arg, idx) => bufferFromHexAllowEmpty(arg, `AuthScript functionalArgs[${idx}] for address ${address}`));
         return {
             authType,
             witnessScript,
@@ -17734,10 +17683,19 @@
         };
     }
     /**
-     * Legacy (SIGVERSION_BASE) sighash for a v3 transaction. bitcoinjs'
-     * `hashForSignature` cannot produce it: the node's
+     * The reference inputs the signature hashes commit to. The node's legacy
+     * serializer and BIP-143/AuthScript preimage include them only when the
+     * transaction has some; without them a v3 transaction signs exactly as in
+     * 1.0.7 (`interpreter.cpp`, `!txTo.vrefin.empty()`).
+     */
+    function getSighashRefInputs(refInputs) {
+        return refInputs && refInputs.count > 0 ? refInputs : null;
+    }
+    /**
+     * Legacy (SIGVERSION_BASE) sighash for a transaction with reference inputs.
+     * bitcoinjs' `hashForSignature` cannot produce it: the node's
      * `CTransactionSignatureSerializer` serializes `CompactSize(vrefin.length)`
-     * plus each outpoint between vout and nLockTime, unconditionally for v3.
+     * plus each outpoint between vout and nLockTime when vrefin is not empty.
      * The supported modes are ALL and SINGLE|ANYONECANPAY. Reference inputs
      * remain committed in both modes, as required by the node's serializer.
      */
@@ -17828,8 +17786,9 @@
             amountBuffer,
             sequence,
             hashOutputs,
-            // NIP-014: for v3, hashRefInputs goes between hashOutputs and locktime,
-            // ALWAYS — an empty vrefin contributes hash256(""), not a zero hash.
+            // NIP-014: hashRefInputs goes between hashOutputs and locktime when the
+            // transaction has reference inputs; without them this is BIP-143 as in
+            // 1.0.7, version 3 included.
             ...(refInputs ? [hash256(refInputs.concat)] : []),
             locktime,
             ...(strictWitnessVersion !== null ? [bufferExports.Buffer.from([strictWitnessVersion])] : []),
@@ -17900,6 +17859,7 @@
         // never touches the wire: the signed hex is re-serialized by the codec.
         const decoded = parseTransaction(rawTransactionHex);
         const refInputs = getRefInputsData(decoded);
+        const sighashRefInputs = getSighashRefInputs(refInputs);
         const inputHashTypes = resolveInputHashTypes(options, decoded);
         // Consensus (tx_verify.cpp:520-537): within a v3 tx, vrefin entries must
         // be unique (bad-txns-vrefin-duplicate) and must not overlap any vin
@@ -17974,34 +17934,21 @@
             const value = assertMoneyRange(out.valueSats, 'output');
             tx.addOutput(bufferFromHex(out.scriptPubKeyHex, "output script"), value);
         }
-        // NIP-025: on networks where nASSETRBFBlockEnabled is active, a tx that
-        // spends any asset-AuthScript UTXO must have EVERY input opted out of
-        // RBF, or the node rejects it whole with
-        // bad-txns-asset-authscript-input-rbf (tx_verify.cpp:770-796). Failing
-        // here beats producing a signed tx the node is guaranteed to reject.
-        if (NETWORKS_WITH_ASSET_AUTHSCRIPT_RBF_BLOCK.has(network)) {
-            const triggering = tx.ins.find((input) => {
-                const { txid, vout } = getInputReference(input);
-                const inputUtxo = getUTXO(txid, vout);
-                if (!inputUtxo ||
-                    typeof inputUtxo.script !== "string" ||
-                    inputUtxo.script.length === 0) {
-                    return false;
-                }
-                return isAssetAuthScript(bufferExports.Buffer.from(inputUtxo.script, "hex"));
-            });
-            if (triggering) {
-                const offending = tx.ins
-                    .map((input, idx) => ({ idx, sequence: input.sequence }))
-                    .filter(({ sequence }) => sequence < MIN_NON_RBF_SEQUENCE);
-                if (offending.length > 0) {
-                    const { txid, vout } = getInputReference(triggering);
-                    throw new Error(`NIP-025: input ${txid}:${vout} spends an asset AuthScript UTXO, so every input must have nSequence >= 0x${MIN_NON_RBF_SEQUENCE.toString(16)} ` +
-                        `(the node rejects the whole tx with bad-txns-asset-authscript-input-rbf). Offending inputs: ` +
-                        offending
-                            .map((o) => `#${o.idx} (0x${o.sequence.toString(16)})`)
-                            .join(", "));
-                }
+        // No-RBF sequence rule: where the node enforces it, a sequence that only
+        // signals BIP 125 replaceability makes the whole tx invalid
+        // (bad-txns-rbf-sequence). Failing here beats producing a signed tx the
+        // node is guaranteed to reject.
+        if (NETWORKS_WITH_NO_RBF_SEQUENCE_RULE.has(network)) {
+            const offending = tx.ins
+                .map((input, idx) => ({ idx, sequence: input.sequence >>> 0 }))
+                .filter(({ sequence }) => !isNoRbfSequenceAllowed(tx.version, sequence));
+            if (offending.length > 0) {
+                throw new Error("No-RBF sequence rule: a sequence below 0xfffffffe must be a BIP 68 relative lock " +
+                    "(transaction version 2 or higher, bit 31 clear); the node rejects the whole tx " +
+                    "with bad-txns-rbf-sequence. Offending inputs: " +
+                    offending
+                        .map((o) => `#${o.idx} (0x${o.sequence.toString(16)})`)
+                        .join(", "));
             }
         }
         for (let i = 0; i < tx.ins.length; i++) {
@@ -18157,7 +18104,7 @@
                     // AuthScript-NOAUTH sighash: scriptCode = the covenant (witness
                     // script), authType = 0x00. Amount is the UTXO's XNA value —
                     // typically 0 for asset covenant outputs.
-                    const sighash = hashForAuthScript(tx, i, covenantScriptBytes, amount, HASH_TYPE, NOAUTH_TYPE, refInputs);
+                    const sighash = hashForAuthScript(tx, i, covenantScriptBytes, amount, HASH_TYPE, NOAUTH_TYPE, sighashRefInputs);
                     const rawSignature = keyPair.sign(sighash);
                     const signatureWithHashType = signature.encode(bufferExports.Buffer.from(rawSignature), HASH_TYPE);
                     const witnessStack = buildAuthScriptWitnessNoAuth({
@@ -18256,7 +18203,7 @@
                 if (!sameBytes(actualCommitment, expectedCommitment)) {
                     throw new Error(`AuthScript commitment mismatch for ${txid}:${vout} (witness v${witnessVersion}). The provided key does not match the prevout script`);
                 }
-                const sighash = hashForAuthScript(tx, i, template.witnessScript, getSighashAmount(utxo), hashType, template.authType, refInputs, witnessVersion);
+                const sighash = hashForAuthScript(tx, i, template.witnessScript, getSighashAmount(utxo), hashType, template.authType, sighashRefInputs, witnessVersion);
                 tx.setInputScript(i, bufferExports.Buffer.alloc(0));
                 tx.setWitness(i, [
                     bufferExports.Buffer.from([template.authType]),
@@ -18321,7 +18268,7 @@
                 }
                 else if (spendTemplate.authType === PQ_AUTHSCRIPT_TYPE) {
                     const pqMaterial = getPQMaterialByAddress(utxo.address);
-                    const sighash = hashForAuthScript(tx, i, spendTemplate.witnessScript, getSighashAmount(utxo), HASH_TYPE, spendTemplate.authType, refInputs);
+                    const sighash = hashForAuthScript(tx, i, spendTemplate.witnessScript, getSighashAmount(utxo), HASH_TYPE, spendTemplate.authType, sighashRefInputs);
                     const signature = bufferExports.Buffer.from(ml_dsa44.sign(new Uint8Array(sighash), new Uint8Array(pqMaterial.secretKey), {
                         extraEntropy: false,
                     }));
@@ -18336,7 +18283,7 @@
                 }
                 else {
                     const keyPair = getKeyPairByAddress(utxo.address);
-                    const sighash = hashForAuthScript(tx, i, spendTemplate.witnessScript, getSighashAmount(utxo), HASH_TYPE, spendTemplate.authType, refInputs);
+                    const sighash = hashForAuthScript(tx, i, spendTemplate.witnessScript, getSighashAmount(utxo), HASH_TYPE, spendTemplate.authType, sighashRefInputs);
                     const rawSignature = keyPair.sign(sighash);
                     const signatureWithHashType = signature.encode(bufferExports.Buffer.from(rawSignature), HASH_TYPE);
                     witnessStack = [
@@ -18369,8 +18316,8 @@
                 continue;
             }
             const keyPair = getKeyPairByAddress(utxo.address);
-            const sighash = refInputs
-                ? hashForLegacySignatureV3(tx, refInputs, i, scriptPubKey, hashType)
+            const sighash = sighashRefInputs
+                ? hashForLegacySignatureV3(tx, sighashRefInputs, i, scriptPubKey, hashType)
                 : tx.hashForSignature(i, scriptPubKey, hashType);
             const rawSignature = keyPair.sign(sighash);
             const signatureWithHashType = signature.encode(bufferExports.Buffer.from(rawSignature), hashType);
