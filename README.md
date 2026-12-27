@@ -175,12 +175,14 @@ The browser bundle derives the Connect testnet chain ID from the same
 genesis as the RPC check. The upstream 0.0.2 SDK exports an older testnet
 constant. Existing sessions for previous testnets are not reused as new ones.
 
-The two pre-release tarballs in `vendor/` are local npm packs of
-`neurai-create-transaction` 0.10.3 and `neurai-sign-esp32` 0.14.0.
-`npm ci` checks their integrity against the lockfile. After both packages
-are published, replace the file dependencies with their registry versions
-and rerun `npm run sync-libs`, `npm run verify:libs`, `npm run typecheck`,
-`npm test` and `npm run build`.
+### Published Seldon dependencies (0.17.1)
+
+Use `npm ci` to install the locked npm packages. The extension ships the
+browser builds of `neurai-create-transaction` 0.10.3,
+`neurai-sign-esp32` 0.14.0 and `neurai-sign-transaction` 3.6.3.
+The installation runs `sync-libs.js`. Before building, `npm run verify:libs`
+checks the installed bundle versions against the declared ranges and the
+lockfile, then compares the shipped files with the installed packages.
 
 ## Neurai Connect accounts
 

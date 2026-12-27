@@ -6,7 +6,7 @@
   'use strict';
 
   // Internal: send request to content script and wait for response
-  var version = '0.17.0';
+  var version = '0.17.1';
   var _requestId = 0;
   var _pending = {};
 

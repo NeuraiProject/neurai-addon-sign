@@ -30,9 +30,9 @@ Pass `--source` to also create the source archive for reviewers.
 `npm ci` checks the package lock and runs `sync-libs.js`. This copies browser
 builds from the installed dependencies and builds Neurai Connect with
 esbuild. The local RPC reader is maintained in `src/lib/NeuraiReader.js`.
-The two pre-release packages under `vendor/` supply the Seldon transaction
-validator and ESP32 signer. Their versions and provenance are described in
-the Seldon section of `README.md`. These archives are build inputs only.
+The Seldon validator and ESP32 signer come from the npm registry.
+The source archive includes `package-lock.json` and the scripts needed to
+rebuild and verify the browser bundles.
 
 The Firefox script checks the library bundles, compiles TypeScript with
 `build-ext.js`, adapts the manifest, generates a background page, and adds

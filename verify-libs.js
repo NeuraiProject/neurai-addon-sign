@@ -17,7 +17,9 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { satisfies } = require('semver');
+const { dependencies } = require('./package.json');
+const { packages } = require('./package-lock.json');
 
 const ROOT = __dirname;
 const DEST = path.join(ROOT, 'src', 'lib');
@@ -34,32 +36,22 @@ const BUNDLES = [
 
 const problems = [];
 
-function installedVersion(pkgName) {
-  const manifest = path.join(ROOT, 'node_modules', '@neuraiproject', pkgName, 'package.json');
-  return JSON.parse(fs.readFileSync(manifest, 'utf8')).version;
-}
-
-function satisfiesDeclaredRange(pkgName, version) {
-  const declared = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
-    .dependencies[`@neuraiproject/${pkgName}`];
-  if (declared?.startsWith('file:vendor/')) {
-    // Pre-release packages are built locally. Require both the locked version
-    // and the exact tarball digest in addition to the bundle check below.
-    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'))
-      .packages[`node_modules/@neuraiproject/${pkgName}`];
-    const tarball = fs.readFileSync(path.join(ROOT, declared.slice(5)));
-    const integrity = 'sha512-' + require('node:crypto').createHash('sha512').update(tarball).digest('base64');
-    return { ok: pkg?.resolved === declared && pkg.version === version && pkg.integrity === integrity, declared };
+function checkInstalledVersion(name) {
+  const manifest = path.join(ROOT, 'node_modules', name, 'package.json');
+  if (!fs.existsSync(manifest)) {
+    problems.push(`${name}: not installed`);
+    return;
   }
-  try {
-    execFileSync('node', ['-e',
-      `const s=require('semver');process.exit(s.satisfies(${JSON.stringify(version)},${JSON.stringify(declared)})?0:1)`
-    ], { cwd: ROOT, stdio: 'ignore' });
-    return { ok: true, declared };
-  } catch {
-    // semver may not be reachable; the byte check below is the real gate.
-    return { ok: null, declared };
+  const { version } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+  const declared = dependencies[name];
+  const locked = packages[`node_modules/${name}`];
+  if (!declared || !satisfies(version, declared)) {
+    problems.push(`${name}: installed ${version} does not satisfy the declared ${declared}`);
   }
+  if (locked?.version !== version || packages[''].dependencies[name] !== declared) {
+    problems.push(`${name}: package.json, package-lock.json and node_modules are out of sync`);
+  }
+  return version;
 }
 
 console.log('Verifying src/lib/ against node_modules...\n');
@@ -71,11 +63,8 @@ for (const [fileName, pkgName, globalFile] of BUNDLES) {
   if (!fs.existsSync(shipped)) { problems.push(`${fileName}: missing from src/lib/`); continue; }
   if (!fs.existsSync(source)) { problems.push(`${fileName}: @neuraiproject/${pkgName} is not installed`); continue; }
 
-  const version = installedVersion(pkgName);
-  const { ok, declared } = satisfiesDeclaredRange(pkgName, version);
-  if (ok === false) {
-    problems.push(`${pkgName}: installed ${version} does not satisfy the declared ${declared}`);
-  }
+  const version = checkInstalledVersion(`@neuraiproject/${pkgName}`);
+  if (!version) continue;
 
   if (!fs.readFileSync(shipped).equals(fs.readFileSync(source))) {
     problems.push(
@@ -91,13 +80,8 @@ for (const [fileName, pkgName, globalFile] of BUNDLES) {
 async function verifyConnectBundle() {
   const connect = require('./neurai-connect-bundle.js');
   const shipped = path.join(DEST, connect.FILE_NAME);
-  const declared = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).dependencies;
   for (const name of connect.PACKAGES) {
-    if (!declared[name]) problems.push(`${name}: not declared in package.json dependencies`);
-    if (!fs.existsSync(path.join(ROOT, 'node_modules', name, 'package.json'))) {
-      problems.push(`${connect.FILE_NAME}: ${name} is not installed`);
-      return;
-    }
+    if (!checkInstalledVersion(name)) return;
   }
   if (!fs.existsSync(shipped)) { problems.push(`${connect.FILE_NAME}: missing from src/lib/`); return; }
   const rebuilt = await connect.buildNeuraiConnectBundle();

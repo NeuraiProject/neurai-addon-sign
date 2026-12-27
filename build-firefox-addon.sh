@@ -158,7 +158,6 @@ if $DO_SOURCE; then
     src/ \
     package.json \
     package-lock.json \
-    vendor/ \
     neurai-connect-bundle.js \
     verify-libs.js \
     tsconfig.json \
