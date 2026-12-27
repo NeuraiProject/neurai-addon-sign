@@ -160,7 +160,7 @@ export function networkLabel(network: string | null | undefined): string {
 /**
  * Genesis block of each chain.
  *
- * The testnet was reset on 2026-09-26. Chain name, ports, magic and address
+ * The testnet was reset on 2026-11-05. Chain name, ports, magic and address
  * prefixes did not change, so an RPC of the previous testnet answers
  * `chain: "test"` like the new one and only the genesis tells them apart.
  */

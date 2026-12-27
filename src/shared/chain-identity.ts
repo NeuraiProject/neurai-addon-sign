@@ -1,6 +1,6 @@
 // Neurai Wallet — check that an RPC endpoint serves the chain the wallet is on.
 //
-// The testnet was reset on 2026-09-26 with the same chain name, ports, magic
+// The testnet was reset on 2026-11-05 with the same chain name, ports, magic
 // and address prefixes as before. A node of the previous testnet answers
 // `chain: "test"`, accepts the same addresses and even reports the same
 // `asset_marker`, so balances, UTXOs and transactions from the wrong chain
@@ -31,7 +31,7 @@ export class WrongChainError extends Error {
       : actual === GENESIS_HASH.testnet
         ? 'the Neurai testnet'
         : chain === 'testnet'
-          ? 'another chain, probably the testnet before its reset of 2026-09-26'
+          ? 'another chain, probably the testnet before its reset of 2026-11-05'
           : 'another chain';
     super(
       `The RPC server ${url} serves ${actualChain} (genesis ${actual}), not the ${chain} this wallet uses ` +

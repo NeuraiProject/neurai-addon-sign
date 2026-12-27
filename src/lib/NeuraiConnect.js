@@ -2125,6 +2125,21 @@ var NeuraiConnectSDK = (() => {
     isExpired: () => isExpired
   });
 
+  // src/shared/networks.ts
+  var GENESIS_HASH = Object.freeze({
+    mainnet: "00000044d33c0c0ba019be5c0249730424a69cb4c222153322f68c6104484806",
+    testnet: "000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d"
+  });
+  var BECH32M_DATA = "[qpzry9x8gf2tvdw0s3jn54khce6mua7l]";
+  var WITNESS_ADDRESS = new RegExp(`^(t?)(nc|pq|nq)1([pzr])${BECH32M_DATA}{58}$`);
+  var TX_VBYTES = Object.freeze({
+    base: 10,
+    /** Segwit marker + flag, once per transaction with a witness input. */
+    witnessMarker: 0.5,
+    input: { p2pkh: 148, authscript: 977.25, pq: 977.25, ecdsa: 70 },
+    output: { p2pkh: 34, witness: 43 }
+  });
+
   // node_modules/@scure/base/index.js
   var freeze = (fn) => Object.freeze(fn());
   function isBytes(a) {
@@ -6310,7 +6325,6 @@ var NeuraiConnectSDK = (() => {
     }
   };
   var NEURAI_CHAIN_MAINNET = "bip122:00000044d33c0c0ba019be5c02497304";
-  var NEURAI_CHAIN_TESTNET = "bip122:0000008b384aeffecdab182575dc4e86";
   var NEURAI_NAMESPACE = "bip122";
   var NEURAI_METHODS = ["getAccountAddresses", "signPsbt", "signMessage", "sendTransfer"];
   var NEURAI_EVENTS = ["bip122_addressesChanged"];
@@ -8986,6 +9000,7 @@ var NeuraiConnectSDK = (() => {
 
   // neurai-connect-entry.js
   var import_qrcode = __toESM(require_browser());
+  var NEURAI_CHAIN_TESTNET = "bip122:" + GENESIS_HASH.testnet.slice(0, 32);
   function createQr(text, options) {
     return import_qrcode.default.create(text, options);
   }

@@ -376,7 +376,7 @@ import type { AccountsRecord, ConnectSignPayload, WalletData, WalletSettings } f
       elements.signTypeBadge!.textContent = 'Transaction';
       elements.signTypeBadge!.className = 'sign-badge sign-badge--rawtx';
       elements.messageCardTitle!.textContent = 'Transaction to sign';
-      elements.messageValue!.textContent = describeTransaction(request);
+      elements.messageValue!.textContent = request.message || describeTransaction(request);
     } else {
       elements.messageValue!.textContent = request.message || '';
     }

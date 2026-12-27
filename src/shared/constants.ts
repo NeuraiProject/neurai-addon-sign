@@ -20,14 +20,8 @@ export const NEURAI_CONSTANTS = Object.freeze({
 
   // ── Default RPC endpoints ─────────────────────────────────────────────────
   RPC_URL:         'https://rpc-depin.neurai.org/rpc',
-  // The testnet node running DEPIN protocol 2, chosen explicitly.
-  //
-  // The testnet was reset on 2026-09-26 (genesis 0000008b…a021). Checked on
-  // 2026-10-09: this endpoint and rpc-testnet.neurai.org both serve the new
-  // chain and publish `asset_marker`. Every RPC call first checks the genesis
-  // (shared/chain-identity.ts), so a URL left pointing at a node of the old
-  // chain fails with a clear error instead of showing its data.
-  //
+  // The testnet was reset on 2026-11-05. Check the genesis before
+  // using the endpoint and check Seldon's independent schedule before a deposit.
   // Any RPC configured here must publish `asset_marker`: the reset testnet
   // stamps `rvn` up to block 9 and `xna` from block 10, and a testnet reply
   // without the field is rejected rather than read as `rvn`.

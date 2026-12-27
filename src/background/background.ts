@@ -17,6 +17,7 @@ import {
   toKeyNetwork,
   walletFamily
 } from '../shared/networks.js';
+import { reviewSeldonDeposit } from '../shared/seldon.js';
 import { checkedJsonRpc } from '../shared/chain-identity.js';
 import { runWalletMigrations } from '../shared/migrations.js';
 import { connectSignsTransactions, sameTransaction } from '../shared/neurai-connect.js';
@@ -565,6 +566,21 @@ async function signRawTxForPage(
   await loadWalletData();
   await loadWalletSettings();
 
+  const signer = walletData;
+  const network = signer?.network || 'xna';
+  const endpoint = getRpcUrl(network);
+  let deposit: string | null;
+  try {
+    deposit = await reviewSeldonDeposit(txHex, utxos, sighashType || 'ALL',
+      { network, address: signer?.address },
+      (method, params) => checkedJsonRpc(endpoint, network, method, params, 'seldon-sign'));
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+  if (deposit && (walletData !== signer || endpoint !== getRpcUrl(network))) {
+    return { error: 'The active wallet or endpoint changed during Seldon review.' };
+  }
+
   if (isConnectWallet(walletData)) {
     // Only when the session settled signPsbt (and the account is Legacy or
     // ECDSA witness): otherwise the phone has nothing to sign it with.
@@ -585,7 +601,7 @@ async function signRawTxForPage(
       origin: sender?.url ? new URL(sender.url).origin : 'Unknown site',
       address: walletData.address,
       network: walletData.network || 'xna',
-      message: '',
+      message: deposit || '',
       txHex,
       utxos: utxos || [],
       sighashType: sighashType || 'ALL',
@@ -595,7 +611,6 @@ async function signRawTxForPage(
     });
   }
 
-  const network = walletData?.network || 'xna';
   // `legacy` covers every secp256k1 wallet, ECDSA witness v3 included: the
   // key is a WIF and the library picks the template from each prevout.
   const walletKind: WalletSigningKind = isHardwareWallet(walletData)
@@ -616,6 +631,7 @@ async function signRawTxForPage(
 
   if (isHardwareWallet(walletData)) {
     return requestHardwareSignature({
+      message: deposit || undefined,
       type: 'raw_tx',
       txHex,
       utxos: utxos || [],
@@ -673,7 +689,7 @@ async function signRawTxForPage(
       : {
           signType: 'raw_tx',
           origin,
-          message:
+          message: deposit ||
             'WARNING: This operation signs a raw transaction with your private key.\nOnly approve if you initiated this action from the Neurai Swap marketplace.',
           address: walletData!.address,
           network,
@@ -689,6 +705,10 @@ async function signRawTxForPage(
   }
 
   try {
+    if (deposit && (signer?.address !== walletData?.address || network !== walletData?.network ||
+        getRpcUrl(network) !== endpoint)) {
+      return { error: 'The Seldon signing account changed. Please start again.' };
+    }
     let privateKeys;
     try {
       privateKeys = await resolvePrivateKeysForSigning(
@@ -713,8 +733,8 @@ async function signRawTxForPage(
       txid: u.txid,
       outputIndex: u.vout,
       script: u.scriptPubKey,
-      satoshis: Math.round(u.amount * 1e8),
-      value: Math.round(u.amount * 1e8),
+      satoshis: deposit ? NeuraiCreateTransaction.xnaToSatoshis(u.amount) : Math.round(u.amount * 1e8),
+      value: deposit ? NeuraiCreateTransaction.xnaToSatoshis(u.amount) : Math.round(u.amount * 1e8),
       ...(u.bareScriptHint ? { bareScriptHint: u.bareScriptHint } : {}),
     }));
 

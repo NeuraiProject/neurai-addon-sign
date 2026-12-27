@@ -16269,6 +16269,17 @@
     // Hard deserialization bound, mirroring the node (serialize.h MAX_SIZE):
     // ReadCompactSize rejects anything above it, canonical or not.
     const MAX_SIZE = 0x02000000;
+    // nVersion of a Seldon v1 private spend: the wire bytes "SLD1" as an int32.
+    const SELDON_SPEND_VERSION = 0x31444c53;
+    // Option of the extended format that announces one.
+    const SELDON_SPEND_FLAG = 4;
+    /**
+     * Seldon v1 private spends have no inputs. The same version with inputs is an
+     * ordinary transaction (primitives/transaction.h IsSeldonSpend).
+     */
+    function isSeldonSpend(tx) {
+        return tx.version === SELDON_SPEND_VERSION && tx.inputs.length === 0;
+    }
     function hash256$2(bytes) {
         return sha256$3(sha256$3(bytes));
     }
@@ -16407,6 +16418,17 @@
             for (let i = 0; i < voutCount; i += 1)
                 outputs.push(readOutput(reader));
         }
+        // Seldon v1: option 0x04 stands alone and only on a private spend, which
+        // must carry it. Read at any height, like the node.
+        if (flags & SELDON_SPEND_FLAG) {
+            if (flags !== SELDON_SPEND_FLAG || !isSeldonSpend({ version, inputs })) {
+                throw new Error(`Invalid Seldon v1 transaction options (flags 0x${flags.toString(16)})`);
+            }
+            flags = 0;
+        }
+        else if (isSeldonSpend({ version, inputs })) {
+            throw new Error('Missing Seldon v1 transaction option (flag 0x04)');
+        }
         // NIP-014: reference inputs sit between vout and witness, announced by flag
         // 0x02. Without the flag a version 3 transaction reads as 1.0.7 reads it.
         const vrefin = [];
@@ -16475,8 +16497,9 @@
         }
         const withWitness = (options.includeWitness ?? true) && tx.inputs.some(inputHasWitness);
         // NIP-014: reference inputs keep the extended format without witnesses too,
-        // because the txid commits to them.
-        const flags = (withWitness ? 1 : 0) | (vrefin.length > 0 ? 2 : 0);
+        // because the txid commits to them. So does a Seldon v1 private spend, which
+        // has neither inputs nor reference inputs.
+        const flags = (withWitness ? 1 : 0) | (vrefin.length > 0 ? 2 : 0) | (isSeldonSpend(tx) ? SELDON_SPEND_FLAG : 0);
         const parts = [u32LE(tx.version >>> 0)];
         if (flags) {
             // Extended format: dummy empty vin + flags byte.

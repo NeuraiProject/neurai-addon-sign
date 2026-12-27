@@ -16,11 +16,14 @@ const FILE_NAME = 'NeuraiConnect.js';
 /** The packages the bundle is made of; verify-libs checks their declared ranges. */
 const PACKAGES = ['@neuraiproject/neurai-connect', '@neuraiproject/neurai-connect-core', 'qrcode', '@scure/bip32'];
 
+// Connect Core 0.0.2 still exports the previous testnet. Its client takes
+// explicit chain IDs in the proposal. Use the same genesis as the extension.
 const ENTRY = `
+import { GENESIS_HASH } from './src/shared/networks.ts';
+export const NEURAI_CHAIN_TESTNET = 'bip122:' + GENESIS_HASH.testnet.slice(0, 32);
 export { NeuraiConnect, RpcError, NeuraiRpcError } from '@neuraiproject/neurai-connect';
 export {
   NEURAI_CHAIN_MAINNET,
-  NEURAI_CHAIN_TESTNET,
   addressKind,
   isExpired
 } from '@neuraiproject/neurai-connect-core';

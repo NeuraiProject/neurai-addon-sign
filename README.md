@@ -149,6 +149,39 @@ Ships `@neuraiproject/neurai-create-transaction` 0.10.0, `@neuraiproject/neurai-
 *   **New testnet.** The RPC check expects genesis `000000c710413a4265a996d30c86043aedef6a563900f1bc43fea61d5b2dc77d` and Neurai Connect uses chain `bip122:000000c710413a4265a996d30c86043a`. A node, a dApp or a wallet still on the 2026-09-26 testnet is refused.
 *   **Version 3.** Reference inputs are announced by flag `0x02` of the extended serialization; a version-3 transaction without them is encoded, identified and signed as in 1.0.7. Version-3 transactions of the previous testnet no longer read.
 
+### Seldon testnet signing (0.17.0)
+
+The extension signs the transparent funding input of an unsigned Seldon
+deposit prepared by a trusted wallet. Call `signRawTransaction` with the
+unsigned hex, the single funding UTXO and `ALL`. The amount in the UTXO is
+in XNA. The extension verifies the endpoint's genesis, independent
+activation at height 10, verifier profile, confirmed funding transaction,
+ownership, fee and deposit template. Only testnet ECDSA v3 and PQ v2
+accounts can fund deposits through this signer.
+
+Before confirming, compare the displayed private amount, fee and total
+with the wallet that created the note. The public transaction cannot tell
+you who owns the private note. Never approve a deposit supplied by an
+untrusted site. Keep spending keys, read keys, payment proofs and private
+history in the Seldon wallet. Use that wallet to create private transfers
+and withdrawals.
+
+When an ESP32 signs a PSBT spending a withdrawal payout, the extension
+asks the device for its capabilities first. The device must advertise
+`seldon_v1_prevout`. Existing firmware can still sign ordinary transactions.
+Support on a paired phone depends on its own PSBT signing implementation.
+
+The browser bundle derives the Connect testnet chain ID from the same
+genesis as the RPC check. The upstream 0.0.2 SDK exports an older testnet
+constant. Existing sessions for previous testnets are not reused as new ones.
+
+The two pre-release tarballs in `vendor/` are local npm packs of
+`neurai-create-transaction` 0.10.3 and `neurai-sign-esp32` 0.14.0.
+`npm ci` checks their integrity against the lockfile. After both packages
+are published, replace the file dependencies with their registry versions
+and rerun `npm run sync-libs`, `npm run verify:libs`, `npm run typecheck`,
+`npm test` and `npm run build`.
+
 ## Neurai Connect accounts
 
 In the onboarding, **Connect NeuraiWallet** adds the NeuraiWallet mobile app as an account. It works like WalletConnect:

@@ -19,6 +19,7 @@ echo "=== Building Firefox addon from dist/extension/ ==="
 echo ""
 
 # Build the compiled extension first so Firefox packaging always starts from JS output.
+node "$ROOT/verify-libs.js"
 node "$ROOT/build-ext.js"
 echo ""
 
@@ -156,6 +157,10 @@ if $DO_SOURCE; then
   (cd "$ROOT" && zip -r "$SRC_ZIP" \
     src/ \
     package.json \
+    package-lock.json \
+    vendor/ \
+    neurai-connect-bundle.js \
+    verify-libs.js \
     tsconfig.json \
     build-ext.js \
     sync-libs.js \
@@ -170,5 +175,5 @@ if $DO_SOURCE; then
   echo "Source: dist/neurai-sign-firefox-source.${VERSION}.zip ($SIZE)"
   echo "Upload this as the source code for AMO review."
   echo ""
-  echo "Reviewer instructions: npm install && ./build-firefox-addon.sh"
+  echo "Reviewer instructions: npm ci && ./build-firefox-addon.sh"
 fi

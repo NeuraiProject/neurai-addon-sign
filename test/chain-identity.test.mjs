@@ -1,6 +1,6 @@
 // The RPC must serve the chain the wallet is on.
 //
-// A node of the testnet before its 2026-09-26 reset answers like the new one
+// A node of the testnet before its 2026-11-05 reset answers like the new one
 // (same chain name, ports, prefixes and asset marker). Only the genesis block
 // tells them apart, and using the wrong chain would show balances and build
 // transactions against outputs that do not exist on the right one.
@@ -37,7 +37,7 @@ test('rejects the testnet before its reset', async () => {
     () => assertRpcChain('https://old.example/rpc', 'xna-test', rpcAnswering(OLD_TESTNET)),
     (error) => {
       assert.ok(error instanceof WrongChainError);
-      assert.match(error.message, /before its reset of 2026-09-26/);
+      assert.match(error.message, /before its reset of 2026-11-05/);
       assert.match(error.message, /testnet RPC URL in Settings/);
       return true;
     }

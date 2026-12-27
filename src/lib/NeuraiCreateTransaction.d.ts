@@ -99,6 +99,9 @@ declare global {
   }
 
   interface NeuraiCreateTransactionStatic {
+    encodeDestinationScript(address: string): Uint8Array;
+    satoshisToDecimal(value: bigint): string;
+    assertSeldonDeposit(hex: string, terms: { previousTx: string; vout: number; amount: bigint; fee: bigint }): void;
     parseTransaction(hex: string): NeuraiCreateTransactionDecodedTransaction;
     serializeTransaction(tx: NeuraiCreateTransactionDecodedTransaction, options?: { includeWitness?: boolean }): string;
     computeTxid(txOrHex: NeuraiCreateTransactionDecodedTransaction | string): string;

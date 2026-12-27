@@ -42,6 +42,15 @@ function installedVersion(pkgName) {
 function satisfiesDeclaredRange(pkgName, version) {
   const declared = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
     .dependencies[`@neuraiproject/${pkgName}`];
+  if (declared?.startsWith('file:vendor/')) {
+    // Pre-release packages are built locally. Require both the locked version
+    // and the exact tarball digest in addition to the bundle check below.
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'))
+      .packages[`node_modules/@neuraiproject/${pkgName}`];
+    const tarball = fs.readFileSync(path.join(ROOT, declared.slice(5)));
+    const integrity = 'sha512-' + require('node:crypto').createHash('sha512').update(tarball).digest('base64');
+    return { ok: pkg?.resolved === declared && pkg.version === version && pkg.integrity === integrity, declared };
+  }
   try {
     execFileSync('node', ['-e',
       `const s=require('semver');process.exit(s.satisfies(${JSON.stringify(version)},${JSON.stringify(declared)})?0:1)`

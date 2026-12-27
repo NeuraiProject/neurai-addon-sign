@@ -9,10 +9,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import './load-bundles.mjs';
+import { loadBundles } from './load-bundles.mjs';
+loadBundles('NeuraiConnect');
 import {
   NEURAI_CHAIN_MAINNET,
-  NEURAI_CHAIN_TESTNET,
   NEURAI_METHODS
 } from '@neuraiproject/neurai-connect-core';
 import { DAPP_SESSIONS_STORAGE_KEY } from '@neuraiproject/neurai-connect';
@@ -47,7 +47,7 @@ const ADDR = {
 
 test('chain identifiers and storage key match the SDK the bundle is built from', () => {
   assert.equal(CONNECT_CHAINS.mainnet, NEURAI_CHAIN_MAINNET);
-  assert.equal(CONNECT_CHAINS.testnet, NEURAI_CHAIN_TESTNET);
+  assert.equal(CONNECT_CHAINS.testnet, globalThis.NeuraiConnectSDK.NEURAI_CHAIN_TESTNET);
   assert.equal(CONNECT_SESSIONS_KEY, DAPP_SESSIONS_STORAGE_KEY);
   assert.equal(connectChainFor('testnet'), T);
   assert.equal(chainKindOf(M), 'mainnet');

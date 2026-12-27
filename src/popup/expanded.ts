@@ -1,3 +1,4 @@
+import { checkPayoutFirmware } from '../shared/seldon.js';
 // Neurai Wallet — Full-tab expanded view
 // Relies on globals loaded before this script:
 //   NeuraiKey, NeuraiReader, NeuraiSignTransaction, NeuraiAssets, NeuraiCreateTransaction
@@ -3088,6 +3089,7 @@ import type { EncryptedSecret, Theme, WalletSettings } from '../types/index.js';
       const signingDisplay = feeSats !== null
         ? { feeAmount: formatSatoshisToXna(feeSats), baseCurrency: 'XNA' }
         : undefined;
+      await checkPayoutFirmware(hwDevice, enrichedUtxos);
       const signResult = await hwDevice.signPsbt(psbtBase64, signingDisplay);
       const finalized = NeuraiSignESP32.finalizeSignedPSBT(psbtBase64, signResult.psbt, networkType);
       return { success: true, signedTxHex: finalized.txHex, complete: true };
@@ -4004,7 +4006,7 @@ import type { EncryptedSecret, Theme, WalletSettings } from '../types/index.js';
     const url = rpcUrlFor(network);
     return async (method: string, params: unknown[]): Promise<unknown> => {
       // Once per endpoint: refuse a node of another chain (the testnet before
-      // its 2026-09-26 reset answers like the new one) before using its data.
+      // its 2026-11-05 reset answers like the new one) before using its data.
       await assertChainOf(url, network);
       noteTimingRpc(method);
       const resp = await fetch(url, {
@@ -5104,6 +5106,7 @@ import type { EncryptedSecret, Theme, WalletSettings } from '../types/index.js';
       const signingDisplay = feeSats !== null
         ? { feeAmount: formatSatoshisToXna(feeSats), baseCurrency: 'XNA' }
         : undefined;
+      await checkPayoutFirmware(hwDevice, enrichedUtxos);
       const signResult = await hwDevice.signPsbt(psbtBase64, signingDisplay);
       const finalized = NeuraiSignESP32.finalizeSignedPSBT(psbtBase64, signResult.psbt, networkType);
       return finalized.txHex;

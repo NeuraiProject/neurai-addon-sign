@@ -65,6 +65,7 @@ declare global {
    * {@link NeuraiESP32Instance.getInfo} (gated) for the actual wallet data.
    */
   interface NeuraiESP32PingResult {
+    capabilities?: string[];
     status: string;
     device: string;
     /** Protocol/app version (matches `info`). */

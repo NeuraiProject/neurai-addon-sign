@@ -20496,8 +20496,20 @@ zurdo`.split('\n'));
         const value = bytesToNumberBE$1(privateKey);
         return value > 0n && value < SECP256K1_ORDER;
     }
+    function normalizeString(input) {
+        return input.normalize("NFKD");
+    }
+    // Same words, same wallet: capitals, extra spaces and composed accents are only
+    // ways of typing the recovery words. Matches CMnemonic::NormalizeWords in the node.
+    // For recovery words only: every character of the passphrase is significant.
+    function normalizeMnemonicWords(mnemonic) {
+        if (typeof mnemonic !== "string") {
+            return mnemonic; // left for @scure/bip39 to reject
+        }
+        return normalizeString(mnemonic).toLowerCase().trim().replace(/\s+/g, " ");
+    }
     function mnemonicToSeedBytes(mnemonicToSeedSync, mnemonic, passphrase) {
-        return Uint8Array.from(mnemonicToSeedSync(mnemonic, passphrase));
+        return Uint8Array.from(mnemonicToSeedSync(normalizeMnemonicWords(mnemonic), passphrase));
     }
     const BITCOIN_SEED_KEY = utf8ToBytes("Bitcoin seed");
 
@@ -26817,7 +26829,8 @@ zurdo`.split('\n'));
         return generateMnemonic$1(wordlist$7);
     }
     function isMnemonicValid(mnemonic) {
-        return mnemonicWordlists.some((wordlist) => validateMnemonic(mnemonic, wordlist));
+        const words = normalizeMnemonicWords(mnemonic);
+        return mnemonicWordlists.some((wordlist) => validateMnemonic(words, wordlist));
     }
     function getAddressByWIF(network, privateKeyWIF) {
         const chain = getNetwork(network);

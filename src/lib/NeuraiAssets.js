@@ -584,6 +584,7 @@ var NeuraiAssetsBundle = (function (exports) {
 
 		    try {
 		      const addresses = await this.rpc('listaddressesfortag', [qualifierName]);
+		      if (typeof addresses === 'string') throw new Error(addresses);
 		      return addresses || [];
 		    } catch (error) {
 		      if (rpcErrorMessage(error).includes('not found')) {
@@ -2213,7 +2214,8 @@ var NeuraiAssetsBundle = (function (exports) {
 		    REISSUE: 200,
 		    REISSUE_RESTRICTED: 200,
 		    TAG_ADDRESS: 0.2,
-		    UNTAG_ADDRESS: 0.2
+		    // The node asks for the tag burn when a tag is added, not when it is removed.
+		    UNTAG_ADDRESS: 0
 		};
 		// Regtest chainparams use one global burn address for every operation
 		// (node chainparams.cpp strGlobalBurnAddress). Pass it as the
@@ -2316,10 +2318,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		        .replace(/\s+/g, '')
 		        .replace(/#/g, '');
 		}
-		// The node accepts DEPIN names up to 121 chars where DePIN is enabled, but a
-		// 121-char base name yields a 122-char owner token ("&X!") that fails the
-		// global name-length check, making the asset untransferable. Capped at 120
-		// here so every name this library issues keeps a nameable owner token.
+		// Core reserves the last byte of the 121-byte limit for the owner suffix.
 		const DEPIN_MAX_NAME_LENGTH = 120;
 		function isDepinAssetName(assetName) {
 		    const normalized = String(assetName || '').trim();
@@ -2486,6 +2485,8 @@ var NeuraiAssetsBundle = (function (exports) {
 		    return concatBytes(encodeDestinationScript(address), Uint8Array.of(OP_XNA_ASSET), pushData(encodeReissueAssetPayload(assetName, quantityRaw, units, reissuable, ipfsHash, options)), Uint8Array.of(OP_DROP));
 		}
 		function encodeNullAssetDataPayload(assetName, flag) {
+		    if (!assetName)
+		        throw new Error("A nonempty asset name is required for null asset data");
 		    const nameBytes = asciiBytes(assetName);
 		    return concatBytes(compactSize(nameBytes.length), nameBytes, Uint8Array.of(flag & 0xff));
 		}
@@ -3532,6 +3533,17 @@ var NeuraiAssetsBundle = (function (exports) {
 		// Hard deserialization bound, mirroring the node (serialize.h MAX_SIZE):
 		// ReadCompactSize rejects anything above it, canonical or not.
 		const MAX_SIZE = 0x02000000;
+		// nVersion of a Seldon v1 private spend: the wire bytes "SLD1" as an int32.
+		const SELDON_SPEND_VERSION = 0x31444c53;
+		// Option of the extended format that announces one.
+		const SELDON_SPEND_FLAG = 4;
+		/**
+		 * Seldon v1 private spends have no inputs. The same version with inputs is an
+		 * ordinary transaction (primitives/transaction.h IsSeldonSpend).
+		 */
+		function isSeldonSpend(tx) {
+		    return tx.version === SELDON_SPEND_VERSION && tx.inputs.length === 0;
+		}
 		function hash256(bytes) {
 		    return sha256(sha256(bytes));
 		}
@@ -3670,6 +3682,17 @@ var NeuraiAssetsBundle = (function (exports) {
 		        for (let i = 0; i < voutCount; i += 1)
 		            outputs.push(readOutput(reader));
 		    }
+		    // Seldon v1: option 0x04 stands alone and only on a private spend, which
+		    // must carry it. Read at any height, like the node.
+		    if (flags & SELDON_SPEND_FLAG) {
+		        if (flags !== SELDON_SPEND_FLAG || !isSeldonSpend({ version, inputs })) {
+		            throw new Error(`Invalid Seldon v1 transaction options (flags 0x${flags.toString(16)})`);
+		        }
+		        flags = 0;
+		    }
+		    else if (isSeldonSpend({ version, inputs })) {
+		        throw new Error('Missing Seldon v1 transaction option (flag 0x04)');
+		    }
 		    // NIP-014: reference inputs sit between vout and witness, announced by flag
 		    // 0x02. Without the flag a version 3 transaction reads as 1.0.7 reads it.
 		    const vrefin = [];
@@ -3738,8 +3761,9 @@ var NeuraiAssetsBundle = (function (exports) {
 		    }
 		    const withWitness = (options.includeWitness ?? true) && tx.inputs.some(inputHasWitness);
 		    // NIP-014: reference inputs keep the extended format without witnesses too,
-		    // because the txid commits to them.
-		    const flags = (withWitness ? 1 : 0) | (vrefin.length > 0 ? 2 : 0);
+		    // because the txid commits to them. So does a Seldon v1 private spend, which
+		    // has neither inputs nor reference inputs.
+		    const flags = (withWitness ? 1 : 0) | (vrefin.length > 0 ? 2 : 0) | (isSeldonSpend(tx) ? SELDON_SPEND_FLAG : 0);
 		    const parts = [u32LE(tx.version >>> 0)];
 		    if (flags) {
 		        // Extended format: dummy empty vin + flags byte.
@@ -4834,7 +4858,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		  REISSUE: 200,
 		  REISSUE_RESTRICTED: 200,
 		  TAG_ADDRESS: 0.2,   // Per address
-		  UNTAG_ADDRESS: 0.2, // Per address
+		  UNTAG_ADDRESS: 0,   // No cost: the node asks for the burn only when a tag is added
 		  FREEZE_ADDRESS: 0,  // No cost (requires owner token)
 		  UNFREEZE_ADDRESS: 0, // No cost (requires owner token)
 		  FREEZE_ASSET: 0,    // No cost (requires owner token)
@@ -4870,7 +4894,8 @@ var NeuraiAssetsBundle = (function (exports) {
 		 * @returns {number} Total cost in XNA
 		 */
 		function getTaggingCost(addressCount) {
-		  return ASSET_COSTS.TAG_ADDRESS * addressCount;
+		  // 0.2 * 3 is 0.6000000000000001 in floating point
+		  return Number((ASSET_COSTS.TAG_ADDRESS * addressCount).toFixed(8));
 		}
 
 		fees = {
@@ -5356,7 +5381,8 @@ var NeuraiAssetsBundle = (function (exports) {
 		   */
 		  getBurnAmount(operationType, multiplier = 1) {
 		    const baseCost = getAssetCost(operationType);
-		    return baseCost * multiplier;
+		    // 0.2 * 3 is 0.6000000000000001 in floating point; an XNA amount has 8 decimals
+		    return Number((baseCost * multiplier).toFixed(8));
 		  }
 
 		  /**
@@ -7903,8 +7929,8 @@ var NeuraiAssetsBundle = (function (exports) {
 		   * @param {number} feeRate - Fee rate in XNA per KB (default: 0.015)
 		   * @returns {number} Estimated fee in XNA
 		   */
-		  estimateFee(inputs, outputs, feeRate = 0.015) {
-		    return rawToDisplayAmount(this.estimateFeeSats(inputs, outputs, feeRate));
+		  estimateFee(inputs, outputs, feeRate = 0.015, minPolicyVsize = 0) {
+		    return rawToDisplayAmount(this.estimateFeeSats(inputs, outputs, feeRate, minPolicyVsize));
 		  }
 
 		  /**
@@ -7919,8 +7945,11 @@ var NeuraiAssetsBundle = (function (exports) {
 		   * @param {number} feeRate - Fee rate in XNA per KB (default: 0.015)
 		   * @returns {bigint} Estimated fee in satoshis, rounded up
 		   */
-		  estimateFeeSats(inputs, outputs, feeRate = 0.015) {
-		    const sizeVbytes = BigInt(this.estimateTransactionSize(inputs, outputs));
+		  estimateFeeSats(inputs, outputs, feeRate = 0.015, minPolicyVsize = 0) {
+		    if (!Number.isSafeInteger(minPolicyVsize) || minPolicyVsize < 0) {
+		      throw new RangeError('minPolicyVsize must be a nonnegative safe integer');
+		    }
+		    const sizeVbytes = BigInt(Math.max(minPolicyVsize, this.estimateTransactionSize(inputs, outputs)));
 		    const feeRateSats = xnaAmountToSats(feeRate, { label: 'feeRate', rounding: 'ceil' });
 
 		    // fee = vbytes / 1000 * feeRate, rounded up to the satoshi
@@ -8609,7 +8638,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		      throw new InvalidAssetNameError('DEPIN assets are only available in testnet', name);
 		    }
 
-		    ensureMaxLength(name, getMaxAssetNameLength(network || 'xna-test'), 'DEPIN asset name');
+		    ensureMaxLength(name, getRootOrSubMaxLength(network || 'xna-test'), 'DEPIN asset name');
 
 		    if (name !== name.toUpperCase()) {
 		      throw new InvalidAssetNameError('DEPIN asset name must be uppercase', name);
@@ -9412,6 +9441,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		  toProtocolInteger,
 		  sumProtocolIntegers
 		} = requireAssetAmount();
+		const NetworkDetector = requireNetworkDetector();
 		const { prepareOutputsForRpc } = requireRpcAmount();
 
 		/** Outputs below this are dust and are dropped instead of created. */
@@ -9571,7 +9601,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		  async estimateFee(inputs, outputs) {
 		    this.warmFeeRate();
 		    const feeRate = await this._feeRatePromise;
-		    return this.utxoSelector.estimateFee(inputs, outputs, feeRate);
+		    return this.utxoSelector.estimateFee(inputs, outputs, feeRate, this.params.minPolicyVsize);
 		  }
 
 		  /**
@@ -9602,7 +9632,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		  async estimateFeeSats(inputs, outputs) {
 		    this.warmFeeRate();
 		    const feeRate = await this._feeRatePromise;
-		    return this.utxoSelector.estimateFeeSats(inputs, outputs, feeRate);
+		    return this.utxoSelector.estimateFeeSats(inputs, outputs, feeRate, this.params.minPolicyVsize);
 		  }
 
 		  /**
@@ -9719,6 +9749,22 @@ var NeuraiAssetsBundle = (function (exports) {
 		    return getNetworkConfig(this.network).baseNetwork;
 		  }
 
+		  validateAssetDestinations(outputs) {
+		    // Asset destinations use a P2PKH hash or a v1-v3 AuthScript program.
+		    // XNA payments and burns have their own destination rules.
+		    for (const { address, value } of this.getOutputEntries(outputs)) {
+		      if (!value || typeof value !== 'object') continue;
+		      const destinations = [address];
+		      for (const params of Object.values(value)) {
+		        if (!params || typeof params !== 'object') continue;
+		        if (params.addresses) destinations.push(...params.addresses);
+		        if (params.owner_change_address) destinations.push(params.owner_change_address);
+		        if (params.root_change_address) destinations.push(params.root_change_address);
+		      }
+		      NetworkDetector.validateAddressesNetwork(destinations, this.network);
+		    }
+		  }
+
 		  /**
 		   * Build raw transaction using RPC
 		   * @param {Array} inputs - Transaction inputs
@@ -9727,6 +9773,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		   */
 		  async buildRawTransaction(inputs, outputs) {
 		    try {
+		      this.validateAssetDestinations(outputs);
 		      // Format inputs for createrawtransaction
 		      const formattedInputs = inputs.map(input => ({
 		        txid: input.txid,
@@ -9761,10 +9808,12 @@ var NeuraiAssetsBundle = (function (exports) {
 		   *
 		   * @param {{operationType: string, params: object}} createTransactionBuild -
 		   *   Canonical payload, as produced by buildCreateTransactionBuild
+		   * @param {Array} outputs - Ordered outputs of the asset operation
 		   * @returns {string} Raw transaction hex, ready for signing
 		   */
-		  buildRawTransactionLocally(createTransactionBuild) {
+		  buildRawTransactionLocally(createTransactionBuild, outputs = []) {
 		    try {
+		      this.validateAssetDestinations(outputs);
 		      return createFromOperation(createTransactionBuild).rawTx;
 		    } catch (error) {
 		      throw new Error(`Failed to create raw transaction locally: ${error.message}`);
@@ -11312,7 +11361,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		        ownerChangeAddress: isDepinAsset ? toAddress : changeAddress
 		      }
 		    );
-		    const rawTx = this.buildRawTransactionLocally(createTransactionBuild);
+		    const rawTx = this.buildRawTransactionLocally(createTransactionBuild, orderedOutputs);
 
 		    // 18. Format and return result
 		    const allUTXOs = [...baseCurrencyUTXOs, ownerTokenUTXO];
@@ -11839,10 +11888,11 @@ var NeuraiAssetsBundle = (function (exports) {
 		      // only describes the token an issuance CREATES. Sizing it as 'owner'
 		      // left the transaction 8 bytes below what the node charges.
 		      { address: changeAddress, assetName: ownerTokenName },
-		      ...assetTags.map(tag => ({
+		      ...assetTags.map((tag, index) => ({
 		        address: toAddress,
 		        assetName: `${rootName}#${tag}`,
 		        kind: 'issue',
+		        hasIpfs: Boolean(ipfsHashes[index]),
 		      })),
 		    ];
 		    // 8-12. Fund the XNA side. The root owner-token input counts towards the
@@ -12665,7 +12715,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		        ? [{ kind: 'verifier', assetName, verifierString: newVerifier }]
 		        : []),
 		      { address: changeAddress, assetName: ownerTokenName },
-		      { address: toAddress, assetName, kind: 'reissue', hasIpfs: Boolean(this.params.ipfsHash) },
+		      { address: toAddress, assetName, kind: 'reissue', hasIpfs: Boolean(newIpfs) },
 		    ];
 		    // Fund the XNA side. The owner-token input counts towards the size
 		    // estimate from the first round and is excluded from XNA selection.
@@ -12755,7 +12805,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		        verifierString: changeVerifier ? newVerifier : undefined
 		      }
 		    );
-		    const rawTx = this.buildRawTransactionLocally(createTransactionBuild);
+		    const rawTx = this.buildRawTransactionLocally(createTransactionBuild, orderedOutputs);
 
 		    // 18. Format and return result
 		    const allUTXOs = [...baseCurrencyUTXOs, ownerTokenUTXO];
@@ -12818,10 +12868,12 @@ var NeuraiAssetsBundle = (function (exports) {
 	 * Tag operations:
 	 * - Assign qualifier tags to addresses (for restricted asset compliance)
 	 * - Remove qualifier tags from addresses
-	 * - Cost: 0.1 XNA per address (burned)
-	 * - Requires spending the qualifier asset itself (#QUALIFIER)
+	 * - Cost: 0.2 XNA burned per tagged address; removing a tag burns nothing
+	 * - Requires holding the qualifier asset itself (#QUALIFIER), which is spent
+	 *   and returned as change
 	 * - Used to mark addresses as KYC'd, accredited, etc.
-	 * - Owner token must be returned
+	 * - Only a tag assigned directly to the address can be removed. One that comes
+	 *   from a sub-qualifier is removed by untagging that sub-qualifier.
 	 */
 
 	var TagAddressBuilder_1;
@@ -12917,20 +12969,21 @@ var NeuraiAssetsBundle = (function (exports) {
 		      throw error;
 		    }
 
-		    // 5. Get burn information (0.1 XNA per address)
+		    // 5. Get burn information (0.2 XNA per tagged address, 0 to remove a tag)
 		    const addressCount = targetAddresses.length;
 		    const burnInfo = isUntag
 		      ? this.burnManager.getUntagAddressBurn(addressCount)
 		      : this.burnManager.getTagAddressBurn(addressCount);
+		    const hasBurn = burnInfo.amount > 0;
 
 		    // 6. Estimate fee
-		    // Outputs: burn + XNA change + tag/untag operation (sent to changeAddress)
+		    // Outputs: burn (tag only) + XNA change + tag/untag operation (sent to changeAddress)
 		    // Asset outputs must be described as what the node serializes. As bare
 		    // addresses they counted 34 bytes each and the whole payload went unpaid;
 		    // the null-data ones (tag, freeze, verifier) carry no destination at all:
 		    // their script REPLACES the P2PKH.
 		    const outputAddresses = [
-		      burnInfo.address,
+		      ...(hasBurn ? [burnInfo.address] : []),
 		      changeAddress,
 		      // The node returns the qualifier remainder to the change address.
 		      { address: changeAddress, assetName: qualifierName },
@@ -12980,8 +13033,10 @@ var NeuraiAssetsBundle = (function (exports) {
 		    // 13. Build outputs (ORDER CRITICAL!)
 		    const outputs = [];
 
-		    // First: Burn output
-		    outputs.push({ [burnInfo.address]: burnInfo.amount });
+		    // First: Burn output (tag only)
+		    if (hasBurn) {
+		      outputs.push({ [burnInfo.address]: burnInfo.amount });
+		    }
 
 		    // Second: XNA change (if any)
 		    if (xnaChangeSats > 0n) {
@@ -13349,7 +13404,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		    // perfectly well — so the hex comes from the local codec, as reissues
 		    // already do since 1.5.0. Restricted assets keep the usual path.
 		    const rawTx = isDepin
-		      ? this.buildRawTransactionLocally(createTransactionBuild)
+		      ? this.buildRawTransactionLocally(createTransactionBuild, orderedOutputs)
 		      : await this.buildRawTransaction(inputs, orderedOutputs);
 
 		    // 15. Format and return result
@@ -13583,7 +13638,7 @@ var NeuraiAssetsBundle = (function (exports) {
 
 		    // El `createrawtransaction` del nodo no sabe expresar esta operación, así
 		    // que el hex sale del códec local; el nodo sí acepta el resultado.
-		    const rawTx = this.buildRawTransactionLocally(createTransactionBuild);
+		    const rawTx = this.buildRawTransactionLocally(createTransactionBuild, orderedOutputs);
 
 		    return this.formatResult(
 		      rawTx,
@@ -13737,6 +13792,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		      // NIP-040: documented since 1.4.0 but dropped here until 1.4.1, which
 		      // made the config-level override silently inoperative (per-operation
 		      // params.assetMarker was unaffected).
+		      minPolicyVsize: config.minPolicyVsize,
 		      assetMarker: config.assetMarker,
 		      assetMarkerPolicy: config.assetMarkerPolicy
 		    };
@@ -13763,6 +13819,7 @@ var NeuraiAssetsBundle = (function (exports) {
 		      ...params,
 		      network: this.config.network,
 		      walletAddresses: this.config.addresses,
+		      minPolicyVsize: this.config.minPolicyVsize,
 		      changeAddress: params.changeAddress || this.config.changeAddress,
 		      toAddress: params.toAddress || this.config.toAddress,
 		      // NIP-040: marker for the localRawBuild metadata. Undefined lets the

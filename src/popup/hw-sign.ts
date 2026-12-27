@@ -190,7 +190,7 @@ import type { HwSignPayload } from '../types/index.js';
       elements.signTypeBadge!.className = 'sign-badge sign-badge--rawtx';
       elements.signTypeValue!.textContent = 'Raw Transaction';
       elements.messageCardTitle!.textContent = 'Warning';
-      elements.messageValue!.textContent = 'This operation will sign a raw transaction on your hardware wallet.\nConfirm the transaction details on your device screen.';
+      elements.messageValue!.textContent = req.message || 'This operation will sign a raw transaction on your hardware wallet.\nConfirm the transaction details on your device screen.';
       elements.sighashRow!.classList.remove('hidden');
       elements.sighashValue!.textContent = req.sighashType || 'ALL';
       elements.inputsRow!.classList.remove('hidden');

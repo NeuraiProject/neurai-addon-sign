@@ -11,7 +11,7 @@ const NeuraiReader = (function() {
     let rpcUrl = URL_MAINNET;
 
     // Genesis block the endpoint must serve, or null to skip the check. The
-    // testnet was reset on 2026-09-26 with the same chain name, ports and
+    // testnet was reset on 2026-11-05 with the same chain name, ports and
     // address prefixes, so a node of the previous chain answers like the new
     // one; only getblockhash(0) tells them apart. Checked once per endpoint.
     let expectedGenesis = null;

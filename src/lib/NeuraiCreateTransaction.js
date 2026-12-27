@@ -1270,7 +1270,8 @@ var NeuraiCreateTransactionBundle = (function (exports) {
         REISSUE: 200,
         REISSUE_RESTRICTED: 200,
         TAG_ADDRESS: 0.2,
-        UNTAG_ADDRESS: 0.2
+        // The node asks for the tag burn when a tag is added, not when it is removed.
+        UNTAG_ADDRESS: 0
     };
     // Regtest chainparams use one global burn address for every operation
     // (node chainparams.cpp strGlobalBurnAddress). Pass it as the
@@ -1373,10 +1374,7 @@ var NeuraiCreateTransactionBundle = (function (exports) {
             .replace(/\s+/g, '')
             .replace(/#/g, '');
     }
-    // The node accepts DEPIN names up to 121 chars where DePIN is enabled, but a
-    // 121-char base name yields a 122-char owner token ("&X!") that fails the
-    // global name-length check, making the asset untransferable. Capped at 120
-    // here so every name this library issues keeps a nameable owner token.
+    // Core reserves the last byte of the 121-byte limit for the owner suffix.
     const DEPIN_MAX_NAME_LENGTH = 120;
     function isDepinAssetName(assetName) {
         const normalized = String(assetName || '').trim();
@@ -1543,6 +1541,8 @@ var NeuraiCreateTransactionBundle = (function (exports) {
         return concatBytes(encodeDestinationScript(address), Uint8Array.of(OP_XNA_ASSET), pushData(encodeReissueAssetPayload(assetName, quantityRaw, units, reissuable, ipfsHash, options)), Uint8Array.of(OP_DROP));
     }
     function encodeNullAssetDataPayload(assetName, flag) {
+        if (!assetName)
+            throw new Error("A nonempty asset name is required for null asset data");
         const nameBytes = asciiBytes(assetName);
         return concatBytes(compactSize(nameBytes.length), nameBytes, Uint8Array.of(flag & 0xff));
     }
@@ -2589,6 +2589,17 @@ var NeuraiCreateTransactionBundle = (function (exports) {
     // Hard deserialization bound, mirroring the node (serialize.h MAX_SIZE):
     // ReadCompactSize rejects anything above it, canonical or not.
     const MAX_SIZE = 0x02000000;
+    // nVersion of a Seldon v1 private spend: the wire bytes "SLD1" as an int32.
+    const SELDON_SPEND_VERSION = 0x31444c53;
+    // Option of the extended format that announces one.
+    const SELDON_SPEND_FLAG = 4;
+    /**
+     * Seldon v1 private spends have no inputs. The same version with inputs is an
+     * ordinary transaction (primitives/transaction.h IsSeldonSpend).
+     */
+    function isSeldonSpend(tx) {
+        return tx.version === SELDON_SPEND_VERSION && tx.inputs.length === 0;
+    }
     function hash256(bytes) {
         return sha256(sha256(bytes));
     }
@@ -2727,6 +2738,17 @@ var NeuraiCreateTransactionBundle = (function (exports) {
             for (let i = 0; i < voutCount; i += 1)
                 outputs.push(readOutput(reader));
         }
+        // Seldon v1: option 0x04 stands alone and only on a private spend, which
+        // must carry it. Read at any height, like the node.
+        if (flags & SELDON_SPEND_FLAG) {
+            if (flags !== SELDON_SPEND_FLAG || !isSeldonSpend({ version, inputs })) {
+                throw new Error(`Invalid Seldon v1 transaction options (flags 0x${flags.toString(16)})`);
+            }
+            flags = 0;
+        }
+        else if (isSeldonSpend({ version, inputs })) {
+            throw new Error('Missing Seldon v1 transaction option (flag 0x04)');
+        }
         // NIP-014: reference inputs sit between vout and witness, announced by flag
         // 0x02. Without the flag a version 3 transaction reads as 1.0.7 reads it.
         const vrefin = [];
@@ -2795,8 +2817,9 @@ var NeuraiCreateTransactionBundle = (function (exports) {
         }
         const withWitness = (options.includeWitness ?? true) && tx.inputs.some(inputHasWitness);
         // NIP-014: reference inputs keep the extended format without witnesses too,
-        // because the txid commits to them.
-        const flags = (withWitness ? 1 : 0) | (vrefin.length > 0 ? 2 : 0);
+        // because the txid commits to them. So does a Seldon v1 private spend, which
+        // has neither inputs nor reference inputs.
+        const flags = (withWitness ? 1 : 0) | (vrefin.length > 0 ? 2 : 0) | (isSeldonSpend(tx) ? SELDON_SPEND_FLAG : 0);
         const parts = [u32LE(tx.version >>> 0)];
         if (flags) {
             // Extended format: dummy empty vin + flags byte.
@@ -3721,6 +3744,45 @@ var NeuraiCreateTransactionBundle = (function (exports) {
         return { hex, txid: computeTxid(hex), incomplete };
     }
 
+    /** Consensus script shapes. The network must also have activated that script version. */
+    function isSeldonPoolScript(hex) {
+        return /^(?:a914[0-9a-f]{40}87|5[123]20[0-9a-f]{64})$/i.test(hex);
+    }
+    /**
+     * Check the unsigned template returned by prepareprivatedeposit against
+     * independently known funding and amounts. This cannot identify the private
+     * recipient or verify the proof. Only sign templates from a trusted wallet.
+     */
+    function assertSeldonDeposit(hex, request) {
+        const tx = parseTransaction(hex);
+        const { previousTx, vout } = request;
+        const amount = toRawInteger(request.amount);
+        const fee = toRawInteger(request.fee);
+        if (!Number.isSafeInteger(vout) || vout < 0 || vout > 0xfffffffe ||
+            amount <= 0n || amount + fee > MAX_MONEY ||
+            ![10000000n, 20000000n, 40000000n, 80000000n, 160000000n].includes(fee)) {
+            throw new Error('Invalid Seldon deposit terms');
+        }
+        const input = tx.inputs[0];
+        if (tx.version !== 2 || tx.locktime !== 0 || tx.vrefin.length || tx.inputs.length !== 1 ||
+            tx.outputs.length !== 1 || input.scriptSigHex || input.witness?.length ||
+            input.sequence !== 0xffffffff || input.txid !== computeTxid(previousTx) || input.vout !== vout) {
+            throw new Error('Unexpected Seldon funding outpoint or unsigned transaction shape');
+        }
+        const coin = parseTransaction(previousTx).outputs[vout];
+        if (!coin || !isSeldonPoolScript(coin.scriptPubKeyHex) || coin.valueSats !== amount + fee) {
+            throw new Error('Ineligible Seldon funding script or value');
+        }
+        const output = tx.outputs[0];
+        const funding = sha256(concatBytes(reverseBytes(hexToBytes(input.txid)), u32LE(vout)));
+        // OP_RETURN PUSHDATA2(3602) SLD1 deposit, followed by credit and funding digest.
+        const header = '6a4d120e534c443101' + bytesToHex(u64LE(amount)) + bytesToHex(funding);
+        if (output.valueSats !== amount || output.scriptPubKeyHex.length !== 2 * 3606 ||
+            !output.scriptPubKeyHex.startsWith(header)) {
+            throw new Error('Unexpected Seldon carrier, amount or funding commitment');
+        }
+    }
+
     var NeuraiCreateTransaction = /*#__PURE__*/Object.freeze({
         __proto__: null,
         AUTHSCRIPT_MAINNET_HRP: AUTHSCRIPT_MAINNET_HRP,
@@ -3742,6 +3804,7 @@ var NeuraiCreateTransactionBundle = (function (exports) {
         assertDepinAssetName: assertDepinAssetName,
         assertDepinNetwork: assertDepinNetwork,
         assertMoneyRange: assertMoneyRange,
+        assertSeldonDeposit: assertSeldonDeposit,
         assetPayloadPrefix: assetPayloadPrefix,
         assetUnitsToRaw: assetUnitsToRaw,
         classifyScriptPubKey: classifyScriptPubKey,
@@ -3822,6 +3885,7 @@ var NeuraiCreateTransactionBundle = (function (exports) {
         isDepinAssetName: isDepinAssetName,
         isEncodedAssetDataReferenceHex: isEncodedAssetDataReferenceHex,
         isRawAssetDataReferenceHex: isRawAssetDataReferenceHex,
+        isSeldonPoolScript: isSeldonPoolScript,
         isTxidAssetReference: isTxidAssetReference,
         isWitnessDestination: isWitnessDestination,
         normalizeVerifierString: normalizeVerifierString,

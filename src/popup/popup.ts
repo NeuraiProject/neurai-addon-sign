@@ -1,3 +1,4 @@
+import { checkPayoutFirmware } from '../shared/seldon.js';
 // Neurai Wallet Popup — Main Logic
 // Relies on globals loaded before this script:
 //   NeuraiKey, NeuraiMessage, NeuraiReader  (from ../lib/ via classic <script> tags)
@@ -1972,6 +1973,7 @@ import type { EncryptedSecret, WalletSettings } from '../types/index.js';
         : undefined;
 
       // Sign on device
+      await checkPayoutFirmware(hwDevice, enrichedUtxos);
       const signResult = await hwDevice.signPsbt(psbtBase64, signingDisplay);
 
       // Finalize

@@ -9,9 +9,8 @@ To make a version change effective across the whole project, update these source
 	Update the extension `version` field.
 
 3. `src/content/inject.js`
-	Update both hardcoded version strings exposed by `window.neuraiWallet`.
+	Update the version shared by `window.neuraiWallet` and the ready event.
 
-4. `src/popup/popup.html`
-	Update the footer version label.
+The popup footer and the About view read the version directly from the manifest.
 
 After changing these files, rebuild the project so the generated `dist/` files pick up the new version.
